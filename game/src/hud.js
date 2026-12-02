@@ -55,8 +55,9 @@ export class Hud {
     text(ctx, `OF ${game.cars.length}`, W / 2, 72, 12, '#c9d2e0', 'center');
     // Gap to the car ahead / behind, on a dark chip so it stays legible.
     const ahead = game.gapAhead(p), behind = game.gapBehind(p);
-    const gapText = ahead ? `▲ ${fmtGap(ahead)} ahead` : '▲ LEADER';
-    const gapText2 = behind ? `▼ ${fmtGap(behind)} behind` : '';
+    // A 0 ms gap is a real gap, not "no car ahead": test null, never truthiness.
+    const gapText = ahead != null ? `▲ ${fmtGap(ahead)} ahead` : '▲ LEADER';
+    const gapText2 = behind != null ? `▼ ${fmtGap(behind)} behind` : '';
     ctx.font = 'bold 13px sans-serif';
     const gw = Math.max(ctx.measureText(gapText).width, ctx.measureText(gapText2).width) + 16;
     ctx.fillStyle = 'rgba(8,10,16,0.78)';

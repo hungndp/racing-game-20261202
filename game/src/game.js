@@ -255,7 +255,8 @@ export class Game {
           const remain = RACE_LAPS * this.track.length - car.progress;
           car.finishMs = this.raceMs + (remain / Math.max(150, car.speed || 300)) * 1000;
           car.finished = true;
-          if (car.bestLapMs == null) car.bestLapMs = 95000 + Math.round(car.rng() * 9000);
+          // No fabricated best lap: a car with no completed lap shows
+          // --:--.--- (fmtTime(null)), never an invented 95–104 s.
         }
       }
       this.finishRace();

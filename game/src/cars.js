@@ -188,10 +188,14 @@ export class Car {
     const g = track.gridSlot(slot);
     this.x = g.x; this.y = g.y; this.angle = g.angle; this.trackIndex = g.index;
     this.speed = 0; this.slideX = 0; this.slideY = 0;
-    this.lap = 0; this.gate = 0; this.progress = 0;
+    this.lap = 0; this.gate = 0;
     // The grid sits just behind the line, so lap distance starts negative:
     // the line at distAlong 0 begins lap 1, and the gates ahead are lap 1's.
     this.distAlong = track.distAt(g.index) - track.length;
+    // Positions come from progress: it must start at distAlong (grid slots
+    // are staggered), never 0 — all cars tied at 0 gives arbitrary positions
+    // and 0 ms gaps, which the HUD then read as LEADER.
+    this.progress = this.distAlong;
     this.nextGateDist = track.gateDists[0];
     this.lastLapMs = null; this.bestLapMs = null;
     this.lapStartMs = 0; this.sectorStartMs = 0; this.sector = 0; this.sectorTimes = [];
