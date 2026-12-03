@@ -3,7 +3,7 @@
 // into a dense polyline. Every query a car or the renderer needs (nearest
 // point, lap distance, curvature, sector, gates, boost pads) lives here.
 
-import { TRACK_POINTS, TRACK_WIDTH, RUNOFF, SECTORS, GATE_FRACTIONS, BOOST_PADS, clamp } from './data.js';
+import { CIRCUITS, TRACK_WIDTH, RUNOFF, GATE_FRACTIONS, clamp } from './data.js';
 
 const SAMPLES_PER_SEGMENT = 40;
 
@@ -16,8 +16,12 @@ function catmullRom(p0, p1, p2, p3, t) {
 }
 
 export class Track {
-  constructor() {
-    const pts = TRACK_POINTS;
+  // Built from one circuit def (see CIRCUITS in data.js): its control
+  // points, sectors and boost pads. Defaults to Coral Coast.
+  constructor(def = CIRCUITS[0]) {
+    this.def = def;
+    this.sectors = def.sectors;
+    const pts = def.points;
     const n = pts.length;
     const raw = [];
     for (let i = 0; i < n; i++) {
@@ -69,7 +73,7 @@ export class Track {
     // is dead-reckoned from these, so a nearest-sample snap can never skip
     // a gate or fake a lap.
     this.gateDists = GATE_FRACTIONS.map((f) => f * this.length);
-    this.pads = BOOST_PADS.map((p) => ({
+    this.pads = def.pads.map((p) => ({
       index: Math.floor(p.at * this.count) % this.count,
       lateral: p.lateral,
       at: p.at,
@@ -139,8 +143,8 @@ export class Track {
   }
 
   sectorAt(frac) {
-    for (const s of SECTORS) if (frac >= s.from && frac < s.to) return s;
-    return SECTORS[0];
+    for (const s of this.sectors) if (frac >= s.from && frac < s.to) return s;
+    return this.sectors[0];
   }
 
   get halfWidth() { return TRACK_WIDTH / 2; }

@@ -111,17 +111,40 @@ export class Renderer {
     const b = game.track.bounds;
     // Draw well past the track bounds so the camera never shows void.
     const ex = { minX: b.minX - 1400, minY: b.minY - 1400, maxX: b.maxX + 1400, maxY: b.maxY + 1400 };
-    // Sunset gradient sky over the whole world, sea on the west side.
+    // One palette per circuit theme: sunset coast, neon night harbour,
+    // dry red-rock canyon. The geometry of the ground is shared; only the
+    // colours (and the neon lamps below) change.
+    const theme = game.circuit ? game.circuit.theme : 'coast';
+    const PAL = {
+      coast: {
+        g0: '#2b4a5e', g1: '#3d6b5a', g2: '#7a5a3a', water: '#1e6f8e',
+        shim: 'rgba(255,255,255,0.16)', strip: '#d9c08a', land: '#4a7a3f',
+        rock: '#8a6a4a', treeA: '#2f6b2f', treeB: '#3a7d33',
+      },
+      neon: {
+        g0: '#070b24', g1: '#101736', g2: '#1c1440', water: '#0d4a73',
+        shim: 'rgba(0,229,255,0.28)', strip: '#2b3050', land: '#131b36',
+        rock: '#252c52', treeA: '#0e2036', treeB: '#123048',
+      },
+      canyon: {
+        g0: '#6e3a20', g1: '#8a4f27', g2: '#a9713d', water: '#b98a58',
+        shim: 'rgba(255,235,200,0.12)', strip: '#caa06a', land: '#96683c',
+        rock: '#6e4526', treeA: '#55702f', treeB: '#47632a',
+      },
+    };
+    const pal = PAL[theme] || PAL.coast;
+    // Gradient sky over the whole world, water on the west side (a dry
+    // salt pan on the canyon — same shape, sand colours).
     const g = ctx.createLinearGradient(ex.minX, ex.minY, ex.maxX, ex.maxY);
-    g.addColorStop(0, '#2b4a5e');
-    g.addColorStop(0.45, '#3d6b5a');
-    g.addColorStop(1, '#7a5a3a');
+    g.addColorStop(0, pal.g0);
+    g.addColorStop(0.45, pal.g1);
+    g.addColorStop(1, pal.g2);
     ctx.fillStyle = g;
     ctx.fillRect(ex.minX, ex.minY, ex.maxX - ex.minX, ex.maxY - ex.minY);
-    // Jade Bay: the sea hugging the west edge, with animated shimmer.
-    ctx.fillStyle = '#1e6f8e';
+    // The west water, with animated shimmer.
+    ctx.fillStyle = pal.water;
     ctx.fillRect(ex.minX, ex.minY, (b.minX + 560) - ex.minX, ex.maxY - ex.minY);
-    ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+    ctx.strokeStyle = pal.shim;
     ctx.lineWidth = 3;
     const t = game.timeMs / 1000;
     for (let i = 0; i < 7; i++) {
@@ -131,23 +154,39 @@ export class Renderer {
       ctx.quadraticCurveTo(b.minX + 220, y + 26, b.minX + 480, y);
       ctx.stroke();
     }
-    // Beach strip along the sea.
-    ctx.fillStyle = '#d9c08a';
+    // Shore strip along the water.
+    ctx.fillStyle = pal.strip;
     ctx.fillRect(b.minX + 560, b.minY, 90, b.maxY - b.minY);
-    // Grass.
-    ctx.fillStyle = '#4a7a3f';
+    // Land.
+    ctx.fillStyle = pal.land;
     ctx.fillRect(b.minX + 650, b.minY, ex.maxX - (b.minX + 650), ex.maxY - b.minY);
-    // Cliffs: warm rock patches in the north-east.
-    ctx.fillStyle = '#8a6a4a';
+    // Rock patches.
+    ctx.fillStyle = pal.rock;
     for (const r of ROCKS) {
       ctx.beginPath(); ctx.arc(r.x, r.y, r.r, 0, Math.PI * 2); ctx.fill();
     }
-    // Trees.
+    // Trees (dark harbour shapes at night, scrub bushes in the canyon).
     for (const tr of TREES) {
-      ctx.fillStyle = tr.hue > 0.5 ? '#2f6b2f' : '#3a7d33';
+      ctx.fillStyle = tr.hue > 0.5 ? pal.treeA : pal.treeB;
       ctx.beginPath(); ctx.arc(tr.x, tr.y, tr.r, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = 'rgba(0,0,0,0.18)';
       ctx.beginPath(); ctx.arc(tr.x + 3, tr.y + 4, tr.r * 0.8, 0, Math.PI * 2); ctx.fill();
+    }
+    // Neon Harbour: glowing lamps alternate along the track edge.
+    if (theme === 'neon') {
+      const track = game.track;
+      const pts = track.points;
+      for (let i = 0; i < pts.length; i += 48) {
+        const p = pts[i];
+        const h = track.heading[i];
+        const side = (i / 48) % 2 === 0 ? 1 : -1;
+        const lx = p[0] + -Math.sin(h) * (track.halfWidth + 30) * side;
+        const ly = p[1] + Math.cos(h) * (track.halfWidth + 30) * side;
+        ctx.fillStyle = 'rgba(0,229,255,0.20)';
+        ctx.beginPath(); ctx.arc(lx, ly, 13, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#aef7ff';
+        ctx.beginPath(); ctx.arc(lx, ly, 3.5, 0, Math.PI * 2); ctx.fill();
+      }
     }
   }
 
@@ -357,8 +396,9 @@ export class Renderer {
     }
   }
 
-  // Three silhouettes: open-wheel (narrow + exposed wheels), GT (wide
-  // coupe with spoiler), hatch (short, tall, boxy).
+  // Five silhouettes: open-wheel (narrow + exposed wheels), GT (wide
+  // coupe with spoiler), hatch (short, tall, boxy), buggy (tall off-roader
+  // with a roll cage and knobbly wheels), roadster (long bonnet, open top).
   drawBody(car) {
     const { ctx } = this;
     const c = car.colour, a = car.accent;
@@ -391,6 +431,43 @@ export class Renderer {
       ctx.fillStyle = '#16181d';
       ctx.fillRect(-24, -11, 4, 22); // spoiler
       for (const [wx, wy] of [[15, -11], [15, 11], [-15, -11], [-15, 11]]) {
+        ctx.fillRect(wx - 5, wy - 4, 10, 8);
+      }
+    } else if (car.kind === 'buggy') {
+      // Big knobbly wheels outside the body line.
+      ctx.fillStyle = '#16181d';
+      for (const [wx, wy] of [[14, -14], [14, 14], [-14, -14], [-14, 14]]) {
+        ctx.fillRect(wx - 6, wy - 5, 12, 10);
+      }
+      ctx.fillStyle = c;
+      ctx.beginPath();
+      ctx.moveTo(23, -3); ctx.lineTo(18, -9); ctx.lineTo(-16, -10); ctx.lineTo(-21, -5);
+      ctx.lineTo(-21, 5); ctx.lineTo(-16, 10); ctx.lineTo(18, 9); ctx.lineTo(23, 3);
+      ctx.closePath(); ctx.fill();
+      // Roll cage: two dark bars over an open cockpit.
+      ctx.fillStyle = '#101318';
+      ctx.fillRect(-8, -8, 13, 16);
+      ctx.fillStyle = a;
+      ctx.fillRect(-10, -9, 3, 18);
+      ctx.fillRect(4, -9, 3, 18);
+      // Spare wheel on the tail.
+      ctx.fillStyle = '#16181d';
+      ctx.beginPath(); ctx.arc(-19, 0, 5, 0, Math.PI * 2); ctx.fill();
+    } else if (car.kind === 'roadster') {
+      ctx.fillStyle = c;
+      ctx.beginPath();
+      ctx.moveTo(25, -2); ctx.lineTo(20, -7); ctx.lineTo(2, -9); ctx.lineTo(-14, -9);
+      ctx.lineTo(-21, -5); ctx.lineTo(-21, 5); ctx.lineTo(-14, 9); ctx.lineTo(2, 9); ctx.lineTo(20, 7); ctx.lineTo(25, 2);
+      ctx.closePath(); ctx.fill();
+      // Open cockpit + windscreen, driver helmet in the accent colour.
+      ctx.fillStyle = '#101318';
+      ctx.fillRect(-10, -7, 12, 14);
+      ctx.fillStyle = a;
+      ctx.beginPath(); ctx.arc(-4, 0, 4.5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = 'rgba(200,240,255,0.85)';
+      ctx.fillRect(2, -7, 2.5, 14);
+      ctx.fillStyle = '#16181d';
+      for (const [wx, wy] of [[15, -10], [15, 10], [-15, -10], [-15, 10]]) {
         ctx.fillRect(wx - 5, wy - 4, 10, 8);
       }
     } else {

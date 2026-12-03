@@ -2,7 +2,12 @@
 // so the interface is identical in play and in screenshots. The HUD stays
 // off the road: corners hold the panels, the centre stays clear.
 
-import { TRACK_NAME, TRACK_LOCATION, RACE_LAPS, PLAYER_CARS, DIFFICULTIES, SECTORS, fmtTime, fmtGap, clamp } from './data.js';
+import { CIRCUITS, RACE_LAPS, PLAYER_CARS, DIFFICULTIES, SECTORS, fmtTime, fmtGap, clamp } from './data.js';
+import { Track } from './track.js';
+
+const CLASS_NAMES = {
+  'open-wheel': 'Open-Wheel', gt: 'GT', hatch: 'Hatch', buggy: 'Buggy', roadster: 'Roadster',
+};
 
 function panel(ctx, x, y, w, h, alpha = 0.78) {
   ctx.fillStyle = `rgba(8,10,16,${alpha})`;
@@ -66,7 +71,7 @@ export class Hud {
     if (gapText2) text(ctx, gapText2, W / 2, 118, 13, '#ffb3b3', 'center');
     // Top-right: minimap.
     game.renderer.drawMinimap(game, W - 216, 14, 190, 128);
-    text(ctx, TRACK_NAME.toUpperCase(), W - 121, 158, 11, 'rgba(255,255,255,0.75)', 'center');
+    text(ctx, game.circuit.name.toUpperCase(), W - 121, 158, 11, 'rgba(255,255,255,0.75)', 'center');
     // Bottom-left: speed + nitro.
     panel(ctx, 14, H - 118, 240, 104);
     text(ctx, `${p.kmh}`, 30, H - 52, 58, '#ffffff');
@@ -125,7 +130,26 @@ export class Hud {
     }
     const label = n === 0 ? 'GO!' : String(n);
     text(ctx, label, W / 2, H * 0.46, 110, n === 0 ? '#37c978' : '#ffffff', 'center');
-    text(ctx, `${TRACK_NAME} — ${RACE_LAPS} LAPS · ${game.cars.length} RACERS`, W / 2, H * 0.46 + 44, 18, '#ffd23c', 'center');
+    const roundNote = game.mode === 1 && game.champ ? ` · CHAMPIONSHIP ROUND ${game.champ.round + 1} OF ${CIRCUITS.length}` : '';
+    const banner = `${game.circuit.name.toUpperCase()} — ${RACE_LAPS} LAPS · ${game.cars.length} RACERS${roundNote}`;
+    // Dark chip behind the banner, same style as the gap chip: on the
+    // start-grid frames the pack sits right under this line, and bare
+    // yellow text over bodywork and asphalt is unreadable.
+    ctx.font = 'bold 18px sans-serif';
+    const bw = ctx.measureText(banner).width + 36;
+    const by = H * 0.46 + 44;
+    ctx.fillStyle = 'rgba(8,10,16,0.82)';
+    ctx.beginPath(); ctx.roundRect(W / 2 - bw / 2, by - 23, bw, 32, 9); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.25)';
+    ctx.lineWidth = 1; ctx.stroke();
+    text(ctx, banner, W / 2, by, 18, '#ffd23c', 'center');
+  }
+
+  // Real lap length per circuit, measured once from the spline itself.
+  circuitKm(def) {
+    if (!this._kmCache) this._kmCache = {};
+    if (!(def.id in this._kmCache)) this._kmCache[def.id] = new Track(def).km;
+    return this._kmCache[def.id];
   }
 
   drawMenu(game) {
@@ -134,73 +158,113 @@ export class Hud {
     // Dim the track behind the menu.
     ctx.fillStyle = 'rgba(6,8,14,0.62)';
     ctx.fillRect(0, 0, W, H);
-    text(ctx, 'CORAL COAST GP', W / 2, 118, 64, '#ffffff', 'center');
-    text(ctx, `${TRACK_NAME} · ${TRACK_LOCATION} · ${(game.track.km).toFixed(1)} KM · ${RACE_LAPS} LAPS`, W / 2, 152, 17, '#ffd23c', 'center');
-    text(ctx, 'Eight cars. Three laps. One coast road. Brake early, drift the hairpins,', W / 2, 182, 16, '#e8ecf4', 'center', 'normal');
-    text(ctx, 'steal the slipstream on the harbour straight — and mind the boost pads.', W / 2, 204, 16, '#e8ecf4', 'center', 'normal');
-    // Car select.
-    text(ctx, 'CHOOSE YOUR CAR  (← → or click)', W / 2, 258, 15, '#c9d2e0', 'center');
-    const cw = 250, gap = 26, total = cw * 3 + gap * 2;
+    text(ctx, 'CORAL COAST GP', W / 2, 60, 46, '#ffffff', 'center');
+    const circuit = game.circuit;
+    const record = game.records[circuit.id];
+    text(ctx, `${circuit.name} · ${circuit.location} · ${this.circuitKm(circuit).toFixed(1)} KM · ${RACE_LAPS} LAPS${record ? ` · YOUR BEST ${fmtTime(record)}` : ''}`, W / 2, 90, 15, '#ffd23c', 'center');
+    text(ctx, 'Three circuits, five cars, a full championship. Brake early, drift the corners, steal the slipstream.', W / 2, 112, 13, '#e8ecf4', 'center', 'normal');
+    // Circuit select: three cards in ONE row on the shared 3-across grid.
+    // The whole menu is budgeted to fit the 720 px frame with margin:
+    // title block ends ~120, circuit cards 156–298, car cards 340–450,
+    // mode cards 490–568, difficulty/start band 582–630, footer at 664.
+    const cardX = (i) => 24 + i * 416;
+    text(ctx, 'CHOOSE YOUR CIRCUIT  (click or V)', W / 2, 140, 13, '#c9d2e0', 'center');
+    const themeLabels = { coast: 'SUNSET COAST', neon: 'NIGHT HARBOUR', canyon: 'RED ROCK' };
+    CIRCUITS.forEach((c, i) => {
+      const sel = i === game.circuitIndex;
+      const x = cardX(i);
+      const y = 156;
+      ctx.fillStyle = sel ? 'rgba(255,210,60,0.16)' : 'rgba(8,10,16,0.72)';
+      ctx.beginPath(); ctx.roundRect(x, y, 400, 142, 10); ctx.fill();
+      ctx.strokeStyle = sel ? '#ffd23c' : 'rgba(255,255,255,0.2)';
+      ctx.lineWidth = sel ? 2 : 1; ctx.stroke();
+      text(ctx, c.name, x + 200, y + 32, 17, sel ? '#ffffff' : '#e8ecf4', 'center');
+      text(ctx, `${themeLabels[c.theme] || ''} · ${this.circuitKm(c).toFixed(1)} KM · ${c.sectors.length} SECTORS`, x + 200, y + 54, 11, '#c9d2e0', 'center', 'normal');
+      const names = c.sectors.map((s) => s.name);
+      text(ctx, `${names[0]} · ${names[1]}`, x + 200, y + 78, 10, '#9aa5b5', 'center', 'normal');
+      text(ctx, `${names[2]} · ${names[3]}`, x + 200, y + 94, 10, '#9aa5b5', 'center', 'normal');
+      const rec = game.records[c.id];
+      text(ctx, rec ? `YOUR BEST ${fmtTime(rec)}` : 'NO LAP RECORD YET', x + 200, y + 122, 12, rec ? '#ffd23c' : '#9aa5b5', 'center');
+    });
+    // Car select: five cards in one row.
+    text(ctx, 'CHOOSE YOUR CAR  (← → or click)', W / 2, 322, 13, '#c9d2e0', 'center');
+    const cw = 236, gap = 12, total = cw * PLAYER_CARS.length + gap * (PLAYER_CARS.length - 1);
     PLAYER_CARS.forEach((car, i) => {
       const x = W / 2 - total / 2 + i * (cw + gap);
-      const y = 278;
+      const y = 340;
       const sel = i === game.selectedCar;
       ctx.fillStyle = sel ? 'rgba(255,210,60,0.16)' : 'rgba(8,10,16,0.72)';
-      ctx.beginPath(); ctx.roundRect(x, y, cw, 132, 12); ctx.fill();
+      ctx.beginPath(); ctx.roundRect(x, y, cw, 110, 12); ctx.fill();
       ctx.strokeStyle = sel ? '#ffd23c' : 'rgba(255,255,255,0.2)';
       ctx.lineWidth = sel ? 3 : 1;
       ctx.stroke();
       // Car swatch drawn as a top-down silhouette.
       ctx.save();
-      ctx.translate(x + cw / 2, y + 46);
+      ctx.translate(x + cw / 2, y + 30);
       ctx.fillStyle = car.colour;
       if (car.kind === 'open-wheel') {
         ctx.fillRect(-34, -16, 68, 10); ctx.fillRect(-34, 6, 68, 10);
         ctx.beginPath(); ctx.moveTo(44, 0); ctx.lineTo(20, -9); ctx.lineTo(-28, -9); ctx.lineTo(-34, 0); ctx.lineTo(-28, 9); ctx.lineTo(20, 9); ctx.closePath(); ctx.fill();
       } else if (car.kind === 'gt') {
         ctx.beginPath(); ctx.moveTo(44, -4); ctx.lineTo(32, -13); ctx.lineTo(-12, -14); ctx.lineTo(-36, -8); ctx.lineTo(-36, 8); ctx.lineTo(-12, 14); ctx.lineTo(32, 13); ctx.lineTo(44, 4); ctx.closePath(); ctx.fill();
+      } else if (car.kind === 'buggy') {
+        ctx.beginPath(); ctx.moveTo(42, -3); ctx.lineTo(34, -11); ctx.lineTo(-30, -12); ctx.lineTo(-40, -5); ctx.lineTo(-40, 5); ctx.lineTo(-30, 12); ctx.lineTo(34, 11); ctx.lineTo(42, 3); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = car.accent; ctx.fillRect(-16, -10, 4, 20); ctx.fillRect(6, -10, 4, 20);
+      } else if (car.kind === 'roadster') {
+        ctx.beginPath(); ctx.moveTo(46, -2); ctx.lineTo(38, -8); ctx.lineTo(6, -11); ctx.lineTo(-28, -11); ctx.lineTo(-40, -5); ctx.lineTo(-40, 5); ctx.lineTo(-28, 11); ctx.lineTo(6, 11); ctx.lineTo(38, 8); ctx.lineTo(46, 2); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = car.accent; ctx.beginPath(); ctx.arc(-8, 0, 6, 0, Math.PI * 2); ctx.fill();
       } else {
         ctx.beginPath(); ctx.moveTo(40, -5); ctx.lineTo(28, -13); ctx.lineTo(-26, -14); ctx.lineTo(-38, -7); ctx.lineTo(-38, 7); ctx.lineTo(-26, 14); ctx.lineTo(28, 13); ctx.lineTo(40, 5); ctx.closePath(); ctx.fill();
       }
       ctx.restore();
-      text(ctx, car.name, x + cw / 2, y + 88, 18, '#ffffff', 'center');
-      text(ctx, `TOP ${Math.round(car.topSpeed * 0.45)} km/h · GRIP ${car.grip.toFixed(2)}`, x + cw / 2, y + 110, 12, '#c9d2e0', 'center', 'normal');
-      text(ctx, car.desc, x + cw / 2, y + 128, 11, '#9aa5b5', 'center', 'normal');
+      text(ctx, car.name, x + cw / 2, y + 64, 16, '#ffffff', 'center');
+      text(ctx, `${CLASS_NAMES[car.kind] || 'Car'} · TOP ${Math.round(car.topSpeed * 0.45)} km/h · GRIP ${car.grip.toFixed(2)}`, x + cw / 2, y + 84, 11, '#c9d2e0', 'center', 'normal');
+      text(ctx, car.desc, x + cw / 2, y + 102, 10, '#9aa5b5', 'center', 'normal');
     });
-    // Mode + difficulty.
-    const modes = ['GRAND PRIX — 3 laps, 8 racers', 'TIME TRIAL — solo, chase your ghost'];
+    // Mode select: three cards on the same 3-across grid as the circuits,
+    // name and description on separate lines.
+    text(ctx, 'CHOOSE YOUR MODE  (1 · 2 · 3 or click)', W / 2, 472, 13, '#c9d2e0', 'center');
+    const modes = [
+      { name: 'GRAND PRIX', desc: 'One race, 8 cars' },
+      { name: 'CHAMPIONSHIP', desc: '3 circuits, points' },
+      { name: 'TIME TRIAL', desc: 'Solo, chase your ghost' },
+    ];
     modes.forEach((m, i) => {
       const sel = i === game.mode;
-      const x = W / 2 - 330 + i * 340;
+      const x = cardX(i);
       ctx.fillStyle = sel ? 'rgba(47,157,255,0.25)' : 'rgba(8,10,16,0.72)';
-      ctx.beginPath(); ctx.roundRect(x, 436, 320, 44, 10); ctx.fill();
+      ctx.beginPath(); ctx.roundRect(x, 490, 400, 78, 10); ctx.fill();
       ctx.strokeStyle = sel ? '#2f9dff' : 'rgba(255,255,255,0.2)';
       ctx.lineWidth = sel ? 2 : 1; ctx.stroke();
-      text(ctx, m, x + 160, 464, 14, sel ? '#ffffff' : '#c9d2e0', 'center');
+      text(ctx, m.name, x + 200, 522, 15, sel ? '#ffffff' : '#e8ecf4', 'center');
+      text(ctx, m.desc, x + 200, 546, 11, '#c9d2e0', 'center', 'normal');
     });
-    text(ctx, 'DIFFICULTY', W / 2, 516, 13, '#c9d2e0', 'center');
+    // Bottom band: difficulty chips on the left, the start button on the
+    // right — one shared row, so the footer keeps a clear margin.
+    text(ctx, 'DIFFICULTY', 44, 611, 12, '#c9d2e0');
     DIFFICULTIES.forEach((d, i) => {
       const sel = i === game.difficulty;
-      const x = W / 2 - 240 + i * 170;
+      const x = 150 + i * 140;
       ctx.fillStyle = sel ? 'rgba(255,210,60,0.2)' : 'rgba(8,10,16,0.72)';
-      ctx.beginPath(); ctx.roundRect(x, 528, 150, 38, 9); ctx.fill();
+      ctx.beginPath(); ctx.roundRect(x, 588, 132, 36, 9); ctx.fill();
       ctx.strokeStyle = sel ? '#ffd23c' : 'rgba(255,255,255,0.2)';
       ctx.lineWidth = sel ? 2 : 1; ctx.stroke();
-      text(ctx, d.name.toUpperCase(), x + 75, 553, 14, sel ? '#ffffff' : '#c9d2e0', 'center');
+      text(ctx, d.name.toUpperCase(), x + 66, 611, 12, sel ? '#ffffff' : '#c9d2e0', 'center');
     });
     // Start button.
     ctx.fillStyle = '#ffd23c';
-    ctx.beginPath(); ctx.roundRect(W / 2 - 170, 596, 340, 56, 12); ctx.fill();
-    text(ctx, 'START RACE  ⏎', W / 2, 633, 24, '#111111', 'center');
-    text(ctx, 'Arrows / WASD drive · SPACE nitro · P pause · R restart · M mute', W / 2, 678, 13, 'rgba(255,255,255,0.6)', 'center', 'normal');
+    ctx.beginPath(); ctx.roundRect(648, 582, 560, 48, 12); ctx.fill();
+    text(ctx, game.mode === 1 ? 'START CHAMPIONSHIP  ⏎' : 'START RACE  ⏎', 928, 613, 20, '#111111', 'center');
+    text(ctx, 'Arrows / WASD drive · SPACE nitro · P pause · R restart · M mute · V circuit', W / 2, 664, 13, 'rgba(255,255,255,0.6)', 'center', 'normal');
     game.menuButtons = [
-      { id: 'start', x: W / 2 - 170, y: 596, w: 340, h: 56 },
+      { id: 'start', x: 648, y: 582, w: 560, h: 48 },
+      ...CIRCUITS.map((c, i) => ({ id: `circuit${i}`, x: cardX(i), y: 156, w: 400, h: 142 })),
       ...PLAYER_CARS.map((c, i) => {
         const x = W / 2 - total / 2 + i * (cw + gap);
-        return { id: `car${i}`, x, y: 278, w: cw, h: 132 };
+        return { id: `car${i}`, x, y: 340, w: cw, h: 110 };
       }),
-      ...modes.map((m, i) => ({ id: `mode${i}`, x: W / 2 - 330 + i * 340, y: 436, w: 320, h: 44 })),
-      ...DIFFICULTIES.map((d, i) => ({ id: `diff${i}`, x: W / 2 - 240 + i * 170, y: 528, w: 150, h: 38 })),
+      ...modes.map((m, i) => ({ id: `mode${i}`, x: cardX(i), y: 490, w: 400, h: 78 })),
+      ...DIFFICULTIES.map((d, i) => ({ id: `diff${i}`, x: 150 + i * 140, y: 588, w: 132, h: 36 })),
     ];
   }
 
@@ -219,11 +283,19 @@ export class Hud {
     ctx.fillStyle = 'rgba(6,8,14,0.72)';
     ctx.fillRect(0, 0, W, H);
     const p = game.player;
+    const champ = game.mode === 1 && game.champ ? game.champ : null;
     // Position from the table itself, so the headline never disagrees with it.
     const pos = game.results.findIndex((r) => r.car.isPlayer) + 1;
-    const title = pos === 1 ? '🏆 YOU WIN THE COAST!' : pos <= 3 ? `P${pos} — ON THE PODIUM` : `P${pos} — RACE COMPLETE`;
+    let title = pos === 1 ? '🏆 YOU WIN THE COAST!' : pos <= 3 ? `P${pos} — ON THE PODIUM` : `P${pos} — RACE COMPLETE`;
+    if (champ && champ.done) {
+      const standings = game.champStandings();
+      title = standings.length && standings[0].isPlayer ? '🏆 CHAMPION OF THE COAST!' : title;
+    }
     text(ctx, title, W / 2, 96, 44, pos === 1 ? '#ffd23c' : '#ffffff', 'center');
-    text(ctx, `${TRACK_NAME} · ${RACE_LAPS} LAPS · BEST LAP ${fmtTime(p.bestLapMs)}`, W / 2, 128, 16, '#c9d2e0', 'center', 'normal');
+    const sub = champ
+      ? `${game.circuit.name} · CHAMPIONSHIP ROUND ${Math.min(champ.awardRound + 1, CIRCUITS.length)} OF ${CIRCUITS.length} · BEST LAP ${fmtTime(p.bestLapMs)}`
+      : `${game.circuit.name} · ${RACE_LAPS} LAPS · BEST LAP ${fmtTime(p.bestLapMs)}`;
+    text(ctx, sub, W / 2, 128, 16, '#c9d2e0', 'center', 'normal');
     // Table.
     const rows = game.results;
     const x0 = W / 2 - 330, y0 = 168, rh = 40;
@@ -239,7 +311,7 @@ export class Hud {
         ctx.fillStyle = 'rgba(255,210,60,0.14)';
         ctx.fillRect(x0 - 16, y - 22, 692, rh - 4);
       }
-      const cls = r.car.kind === 'open-wheel' ? 'Open-Wheel' : r.car.kind === 'gt' ? 'GT' : 'Hatch';
+      const cls = CLASS_NAMES[r.car.kind] || 'Car';
       text(ctx, `P${i + 1}`, x0, y, 17, r.car.isPlayer ? '#ffd23c' : '#ffffff');
       text(ctx, r.car.name + (r.car.isPlayer ? '  (YOU)' : ''), x0 + 70, y, 17, '#ffffff');
       text(ctx, cls, x0 + 300, y, 14, '#c9d2e0', 'left', 'normal');
@@ -248,6 +320,24 @@ export class Hud {
     });
     const yb = y0 + rows.length * rh + 46;
     text(ctx, `Your laps: LAST ${fmtTime(p.lastLapMs)} · RACE TIME ${fmtTime(game.raceMs)}`, W / 2, yb, 15, '#e8ecf4', 'center', 'normal');
-    text(ctx, 'ENTER race again · C change car · Q menu', W / 2, yb + 30, 15, '#ffd23c', 'center', 'normal');
+    if (champ) {
+      // Aggregate standings under the race table: two columns of four.
+      const standings = game.champStandings();
+      const sy = yb + 26;
+      panel(ctx, x0 - 16, sy - 8, 692, 128);
+      text(ctx, champ.done ? 'FINAL CHAMPIONSHIP STANDINGS' : `CHAMPIONSHIP STANDINGS — AFTER ROUND ${champ.awardRound + 1}`, W / 2, sy + 16, 14, '#ffd23c', 'center');
+      standings.forEach((s, i) => {
+        const colX = i < 4 ? x0 : x0 + 356;
+        const ry = sy + 42 + (i % 4) * 21;
+        text(ctx, `${i + 1}. ${s.name}${s.isPlayer ? ' (YOU)' : ''}`, colX, ry, 13, s.isPlayer ? '#ffd23c' : '#e8ecf4', 'left', s.isPlayer ? 'bold' : 'normal');
+        text(ctx, `${s.points} PTS`, colX + 300, ry, 13, '#c9d2e0', 'right', 'normal');
+      });
+      const next = champ.done
+        ? 'ENTER new championship · Q menu'
+        : `ENTER next round — ${CIRCUITS[champ.round].name} · Q menu`;
+      text(ctx, next, W / 2, sy + 148, 15, '#ffd23c', 'center', 'normal');
+    } else {
+      text(ctx, 'ENTER race again · C change car · Q menu', W / 2, yb + 30, 15, '#ffd23c', 'center', 'normal');
+    }
   }
 }

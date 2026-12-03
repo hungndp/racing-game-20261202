@@ -1,8 +1,11 @@
 // Coral Coast GP — boot: canvas, input, the frame loop, shot presets.
-// ?shot=start|race|battle|results&seed=N renders a deterministic scene
-// for screenshots; without it the game opens on the menu.
+// ?shot=start|start2|start3|race|battle|results&seed=N renders a
+// deterministic scene for screenshots (start2/start3 are the Neon
+// Harbour and Ember Canyon grids; &track=0|1|2 aims any shot at a
+// circuit); without it the game opens on the menu.
 
 import { Game } from './game.js';
+import { PLAYER_CARS, CIRCUITS } from './data.js';
 
 const canvas = document.getElementById('game');
 const game = new Game(canvas);
@@ -38,15 +41,17 @@ window.addEventListener('keydown', (e) => {
   }
   if (e.code === 'KeyQ' && (game.state === 'paused' || game.state === 'finished')) game.toMenu();
   if (e.code === 'KeyC' && game.state === 'finished') {
-    game.selectedCar = (game.selectedCar + 1) % 3;
+    game.selectedCar = (game.selectedCar + 1) % PLAYER_CARS.length;
     game.toMenu();
   }
   if (e.code === 'KeyM') game.sound.toggleMute();
   if (game.state === 'menu') {
-    if (e.code === 'ArrowLeft') game.selectedCar = (game.selectedCar + 2) % 3;
-    if (e.code === 'ArrowRight') game.selectedCar = (game.selectedCar + 1) % 3;
+    if (e.code === 'ArrowLeft') game.selectedCar = (game.selectedCar + PLAYER_CARS.length - 1) % PLAYER_CARS.length;
+    if (e.code === 'ArrowRight') game.selectedCar = (game.selectedCar + 1) % PLAYER_CARS.length;
     if (e.code === 'Digit1') game.mode = 0;
     if (e.code === 'Digit2') game.mode = 1;
+    if (e.code === 'Digit3') game.mode = 2;
+    if (e.code === 'KeyV') game.setCircuit((game.circuitIndex + 1) % CIRCUITS.length);
   }
 });
 window.addEventListener('keyup', (e) => { game.keys[e.code] = false; });
@@ -61,6 +66,7 @@ canvas.addEventListener('click', (e) => {
   for (const b of game.menuButtons || []) {
     if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) {
       if (b.id === 'start') game.startRace();
+      else if (b.id.startsWith('circuit')) game.setCircuit(Number(b.id.slice(7)));
       else if (b.id.startsWith('car')) game.selectedCar = Number(b.id.slice(3));
       else if (b.id.startsWith('mode')) game.mode = Number(b.id.slice(4));
       else if (b.id.startsWith('diff')) game.difficulty = Number(b.id.slice(4));
@@ -72,6 +78,10 @@ canvas.addEventListener('click', (e) => {
 // ---- shot presets (screenshots) ----
 const params = new URLSearchParams(window.location.search);
 const shot = params.get('shot');
+const trackParam = params.get('track');
+if (trackParam != null && trackParam !== '' && !Number.isNaN(Number(trackParam))) {
+  game.setCircuit(Number(trackParam));
+}
 if (shot) {
   document.body.classList.add('shot');
   game.applyShot(shot);
@@ -83,9 +93,10 @@ let last = performance.now();
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
-  // In shot mode the countdown scene stays frozen on the lights; race and
-  // battle keep simulating so smoke and the pack read live.
-  if (game.shotMode === 'start') {
+  // In shot mode the countdown scene stays frozen on the lights (start,
+  // start2 and start3 alike); race and battle keep simulating so smoke
+  // and the pack read live.
+  if (game.shotMode && game.shotMode.startsWith('start')) {
     game.draw(0);
   } else {
     game.update(dt);

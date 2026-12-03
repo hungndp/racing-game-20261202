@@ -9,20 +9,27 @@ import { Renderer } from './render.js';
 import { Hud } from './hud.js';
 import { SoundEngine } from './audio.js';
 import {
-  TRACK_NAME, RACE_LAPS, FIELD_SIZE, PLAYER_CARS, AI_DRIVERS, DIFFICULTIES,
+  CIRCUITS, RACE_LAPS, FIELD_SIZE, PLAYER_CARS, AI_DRIVERS, DIFFICULTIES,
   mulberry32, clamp, fmtTime,
 } from './data.js';
 
+// Championship points by finishing position (P1..P8).
+const CHAMP_POINTS = [10, 8, 6, 5, 4, 3, 2, 1];
+
 export class Game {
   constructor(canvas) {
-    this.track = new Track();
+    this.circuitIndex = 0;
+    this.circuit = CIRCUITS[0];
+    this.track = new Track(this.circuit);
     this.renderer = new Renderer(canvas);
     this.hud = new Hud();
     this.sound = new SoundEngine();
     this.state = 'menu';
-    this.mode = 0; // 0 Grand Prix, 1 Time Trial
+    this.mode = 0; // 0 Grand Prix, 1 Championship, 2 Time Trial
     this.selectedCar = 1; // Marlin GT
     this.difficulty = 1; // Pro
+    this.records = {}; // circuit id -> player's best lap ms on it
+    this.champ = null; // { round, standings, done, awardRound } in mode 1
     this.cars = [];
     this.player = null;
     this.raceMs = 0;
@@ -69,7 +76,7 @@ export class Game {
       this.cars.push(car);
       if (isPlayer) this.player = car;
     });
-    if (this.mode === 1) {
+    if (this.mode === 2) {
       // Time trial: just the player, against the ghost of the best lap.
       this.cars = [this.player];
       this.player.resetToGrid(0, this.track);
@@ -77,7 +84,34 @@ export class Game {
     this.renderer.snapTo(this.player);
   }
 
+  // Swap the active circuit (track, theme, records are all per-circuit).
+  loadCircuit(i) {
+    const n = CIRCUITS.length;
+    this.circuitIndex = ((i % n) + n) % n;
+    this.circuit = CIRCUITS[this.circuitIndex];
+    this.track = new Track(this.circuit);
+  }
+
+  // Menu circuit select: new track, fresh field, ghost belongs to the old
+  // circuit so it is dropped.
+  setCircuit(i) {
+    this.loadCircuit(i);
+    this.ghost = null;
+    this.ghostRecord = [];
+    this.recording = false;
+    this.buildField();
+  }
+
   startRace() {
+    if (this.mode === 1) {
+      // Championship: a fresh series from the menu (or after the final),
+      // otherwise the next round of the running series. Each round races
+      // the next circuit in order.
+      if (!this.champ || this.champ.done || this.state === 'menu') {
+        this.champ = { round: 0, standings: {}, done: false, awardRound: -1 };
+      }
+      this.loadCircuit(this.champ.round);
+    }
     this.buildField();
     this.raceMs = 0;
     this.results = [];
@@ -142,7 +176,38 @@ export class Game {
     const order = [...this.cars].sort((a, b) => finishKey(a) - finishKey(b));
     const winnerKey = finishKey(order[0]);
     this.results = order.map((car) => ({ car, best: car.bestLapMs, gapMs: finishKey(car) - winnerKey }));
+    // Per-circuit record: the player's best lap on this circuit stands
+    // until they beat it, whichever mode set it.
+    const p = this.player;
+    if (p && p.bestLapMs != null) {
+      const id = this.circuit.id;
+      if (this.records[id] == null || p.bestLapMs < this.records[id]) {
+        this.records[id] = p.bestLapMs;
+      }
+    }
+    // Championship: bank this round's points once, then advance.
+    if (this.mode === 1 && this.champ && this.champ.awardRound !== this.champ.round) {
+      this.results.forEach((r, i) => {
+        const key = r.car.isPlayer ? 'YOU' : r.car.name;
+        const s = this.champ.standings[key]
+          || (this.champ.standings[key] = {
+            name: r.car.name, isPlayer: r.car.isPlayer, colour: r.car.colour, points: 0, wins: 0,
+          });
+        s.points += CHAMP_POINTS[i] || 0;
+        if (i === 0) s.wins++;
+      });
+      this.champ.awardRound = this.champ.round;
+      this.champ.round++;
+      if (this.champ.round >= CIRCUITS.length) this.champ.done = true;
+    }
     this.sound.chime();
+  }
+
+  // Championship standings, best first (points, then wins, then name).
+  champStandings() {
+    if (!this.champ) return [];
+    return Object.values(this.champ.standings).sort((a, b) =>
+      b.points - a.points || b.wins - a.wins || a.name.localeCompare(b.name));
   }
 
   update(dt) {
@@ -224,7 +289,7 @@ export class Game {
     }
 
     // Ghost recording (time trial): record the lap while it is the best so far.
-    if (this.mode === 1 && !p.finished) {
+    if (this.mode === 2 && !p.finished) {
       if (!this.recording && p.lap === 0) this.recording = true;
       if (this.recording) {
         this.ghostRecord.push({ x: p.x, y: p.y, angle: p.angle });
@@ -291,8 +356,16 @@ export class Game {
   }
 
   // ---- screenshot presets: deterministic states rendered by the real game ----
+  // ?shot=start is the Coral Coast grid; ?shot=start2 / ?shot=start3 are
+  // the Neon Harbour and Ember Canyon grids. Any shot can also be aimed
+  // at a circuit with &track=0|1|2 (handled in main.js via setCircuit).
   applyShot(name) {
     this.shotMode = name;
+    const startMatch = /^start([23])$/.exec(name);
+    if (startMatch) {
+      this.loadCircuit(Number(startMatch[1]) - 1);
+      name = 'start';
+    }
     if (name === 'start') {
       this.state = 'countdown';
       this.countdownMs = 1450;
